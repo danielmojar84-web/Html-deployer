@@ -5,28 +5,41 @@ const path = require('path');
 const AdmZip = require('adm-zip');
 
 const app = express();
-const PORT = process.env.PORT || 3030;
+const PORT = process.env.PORT || 3000;
 
+// Middleware
+app.use(express.urlencoded({ extended: true }));
 app.use(fileUpload());
 
-// Create websites folder if not exists
+// Ensure websites folder exists
 const websitesDir = path.join(__dirname, 'websites');
 if (!fs.existsSync(websitesDir)) fs.mkdirSync(websitesDir);
 
-// Upload route
-app.post('/upload', async (req, res) => {
-  if (!req.files || !req.files.siteZip) {
-    return res.status(400).send('No file uploaded.');
-  }
+// Serve main upload page
+app.get('/', (req, res) => {
+  res.send(`
+    <h1>HTML Deployer</h1>
+    <form action="/deploy" method="POST" enctype="multipart/form-data">
+      <label>Web Name:</label><br>
+      <input type="text" name="webname" required><br><br>
+      <label>Upload Zip:</label><br>
+      <input type="file" name="siteZip" accept=".zip" required><br><br>
+      <button type="submit">Deploy</button>
+    </form>
+  `);
+});
+
+// Handle deployment
+app.post('/deploy', async (req, res) => {
+  const webname = req.body.webname;
+  if (!req.files || !req.files.siteZip) return res.send('No file uploaded.');
+  if (!webname) return res.send('Webname required.');
 
   const zipFile = req.files.siteZip;
-  let webname = req.body.webname;
+  const sitePath = path.join(websitesDir, webname);
 
   // Prevent duplicate webnames
-  if (!webname) return res.status(400).send('Webname is required.');
-  if (fs.existsSync(path.join(websitesDir, webname))) {
-    return res.status(400).send('Webname already exists.');
-  }
+  if (fs.existsSync(sitePath)) return res.send('Webname already exists.');
 
   // Save zip temporarily
   const tempPath = path.join(__dirname, `${webname}.zip`);
@@ -34,40 +47,32 @@ app.post('/upload', async (req, res) => {
 
   try {
     const zip = new AdmZip(tempPath);
-    const zipEntries = zip.getEntries();
+    const entries = zip.getEntries();
 
-    // Check if index.html exists
-    const indexExists = zipEntries.some(e => e.entryName.endsWith('index.html'));
+    // Check for index.html
+    const indexExists = entries.some(e => e.entryName.endsWith('index.html'));
     if (!indexExists) {
       fs.unlinkSync(tempPath);
-      return res.status(400).send('index.html not found in zip.');
+      return res.send('index.html not found in zip.');
     }
 
-    // Extract zip to websites/webname
-    const extractPath = path.join(websitesDir, webname);
-    zip.extractAllTo(extractPath, true);
+    // Extract zip
+    zip.extractAllTo(sitePath, true);
     fs.unlinkSync(tempPath);
 
-    res.send(`Website deployed at /${webname}`);
+    res.send(`Website deployed successfully! Access it at <a href="/${webname}">/${webname}</a>`);
   } catch (err) {
     fs.unlinkSync(tempPath);
-    res.status(500).send('Error processing zip.');
+    res.send('Error processing zip file.');
   }
 });
 
 // Serve deployed websites
 app.use('/:webname', (req, res, next) => {
-  const webname = req.params.webname;
-  const sitePath = path.join(websitesDir, webname);
-
-  if (!fs.existsSync(sitePath)) return res.status(404).send('Website not found');
-
+  const sitePath = path.join(websitesDir, req.params.webname);
+  if (!fs.existsSync(sitePath)) return res.status(404).send('Website not found.');
   express.static(sitePath)(req, res, next);
 });
 
-// Root route
-app.get('/', (req, res) => {
-  res.send('HTML Zip Deployer running. Use POST /upload with fields: webname, siteZip.');
-});
-
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+                             
